@@ -1,6 +1,7 @@
 target/
 *.class
+.idea/
+*.iml
 .vscode/
 highscore.txt
 save_level.txt
-pom.xml

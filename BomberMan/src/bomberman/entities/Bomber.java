@@ -1,7 +1,7 @@
-
 package bomberman.entities;
 
-import bomberman.GameConfig;
+import bomberman.managers.GameConfig;
+import bomberman.entities.tiles.Tile;
 import bomberman.enums.Direction;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.canvas.GraphicsContext;
@@ -14,11 +14,9 @@ import java.util.Set;
 
 public class Bomber extends DynamicEntity {
 
-    private Direction previousDirection = Direction.NONE;
-
-    private static final int ALIGN_TOLERANCE = 12;
-
+    private static final int CORNER_SLIDE_TOLERANCE = 18;
     private static final int MAX_LIVES = 3;
+    private static final int MAX_SPEED = 5;
     private static final long INVINCIBLE_TIME = 2_000_000_000L;
 
     private int lives = MAX_LIVES;
@@ -32,7 +30,6 @@ public class Bomber extends DynamicEntity {
     }
 
     public void handleInput(Set<KeyCode> input) {
-
         if (input.contains(KeyCode.LEFT) || input.contains(KeyCode.A)) {
             direction = Direction.LEFT;
         } else if (input.contains(KeyCode.RIGHT) || input.contains(KeyCode.D)) {
@@ -46,79 +43,110 @@ public class Bomber extends DynamicEntity {
         }
     }
 
-    public void update(List<Entity> entities) {
+    public void update(List<Entity> entities, List<Bomb> bombs) {
+        Rectangle2D currentBounds = getBoundary();
+        for (Bomb bomb : bombs) {
+            if (bomb.isPassableByOwner() && !currentBounds.intersects(bomb.getBoundary())) {
+                bomb.setPassableByOwner(false);
+            }
+        }
 
         if (direction == Direction.NONE) {
             return;
         }
 
-        Direction moveDirection = direction;
+        int dx = 0;
+        int dy = 0;
 
-        if (isVertical(previousDirection) && isHorizontal(direction)) {
-
-            if (alignY(entities)) {
-                previousDirection = direction;
-            } else {
-                moveDirection = previousDirection;
-            }
-
-        } else if (isHorizontal(previousDirection) && isVertical(direction)) {
-
-            if (alignX(entities)) {
-                previousDirection = direction;
-            } else {
-                moveDirection = previousDirection;
-            }
-
-        } else {
-            previousDirection = direction;
+        switch (direction) {
+            case LEFT -> dx = -speed;
+            case RIGHT -> dx = speed;
+            case UP -> dy = -speed;
+            case DOWN -> dy = speed;
+            default -> {}
         }
 
-        int nextX = x;
-        int nextY = y;
+        int tileSize = GameConfig.TILE_SIZE;
 
-        switch (moveDirection) {
-            case LEFT -> nextX -= speed;
-            case RIGHT -> nextX += speed;
-            case UP -> nextY -= speed;
-            case DOWN -> nextY += speed;
-            case NONE -> {
+        // 1. Nếu hướng đi thẳng thông thoáng -> di chuyển và tự căn thẳng hàng vào giữa hành lang
+        if (!checkCollision(x + dx, y + dy, entities, bombs)) {
+            x += dx;
+            y += dy;
+
+            // Tự động căn đều giữa 2 bên tường khi đi dọc hoặc đi ngang
+            if (dy != 0) {
+                int centerX = Math.round((float) x / tileSize) * tileSize;
+                int diffX = centerX - x;
+                if (diffX != 0 && Math.abs(diffX) <= 6) {
+                    int alignStep = Integer.signum(diffX) * Math.min(2, Math.abs(diffX));
+                    if (!checkCollision(x + alignStep, y, entities, bombs)) {
+                        x += alignStep;
+                    }
+                }
+            } else if (dx != 0) {
+                int centerY = Math.round((float) y / tileSize) * tileSize;
+                int diffY = centerY - y;
+                if (diffY != 0 && Math.abs(diffY) <= 6) {
+                    int alignStep = Integer.signum(diffY) * Math.min(2, Math.abs(diffY));
+                    if (!checkCollision(x, y + alignStep, entities, bombs)) {
+                        y += alignStep;
+                    }
+                }
             }
+            return;
         }
 
-        if (!checkCollision(nextX, nextY, entities)) {
-            x = nextX;
-            y = nextY;
+        // 2. Nếu bị vướng mép góc gạch khi rẽ -> tự động trượt vào khe hở (Corner Sliding)
+        if (dx != 0) {
+            int targetY = Math.round((float) y / tileSize) * tileSize;
+            int diffY = targetY - y;
+
+            if (diffY != 0 && Math.abs(diffY) <= CORNER_SLIDE_TOLERANCE) {
+                int slideStep = Integer.signum(diffY) * Math.min(speed, Math.abs(diffY));
+                if (!checkCollision(x, y + slideStep, entities, bombs)) {
+                    y += slideStep;
+                    if (!checkCollision(x + dx, y, entities, bombs)) {
+                        x += dx;
+                    }
+                }
+            }
+        } else if (dy != 0) {
+            int targetX = Math.round((float) x / tileSize) * tileSize;
+            int diffX = targetX - x;
+
+            if (diffX != 0 && Math.abs(diffX) <= CORNER_SLIDE_TOLERANCE) {
+                int slideStep = Integer.signum(diffX) * Math.min(speed, Math.abs(diffX));
+                if (!checkCollision(x + slideStep, y, entities, bombs)) {
+                    x += slideStep;
+                    if (!checkCollision(x, y + dy, entities, bombs)) {
+                        y += dy;
+                    }
+                }
+            }
         }
     }
 
-    private boolean isHorizontal(Direction direction) {
-        return direction == Direction.LEFT
-                || direction == Direction.RIGHT;
-    }
-
-    private boolean isVertical(Direction direction) {
-        return direction == Direction.UP
-                || direction == Direction.DOWN;
-    }
-
-    private boolean checkCollision(
-            int nextX,
-            int nextY,
-            List<Entity> entities
-    ) {
-
+    private boolean checkCollision(int nextX, int nextY, List<Entity> entities, List<Bomb> bombs) {
         int size = GameConfig.TILE_SIZE;
-
+        int margin = 3;
         Rectangle2D nextBounds = new Rectangle2D(
-                nextX, nextY, size, size
+                nextX + margin,
+                nextY + margin,
+                size - margin * 2,
+                size - margin * 2
         );
 
         for (Entity entity : entities) {
-
             if (entity instanceof Tile tile && tile.isCollideable()) {
-
                 if (nextBounds.intersects(entity.getBoundary())) {
+                    return true;
+                }
+            }
+        }
+
+        for (Bomb bomb : bombs) {
+            if (!bomb.isExploded() && !bomb.isPassableByOwner()) {
+                if (nextBounds.intersects(bomb.getBoundary())) {
                     return true;
                 }
             }
@@ -127,59 +155,19 @@ public class Bomber extends DynamicEntity {
         return false;
     }
 
-    private boolean alignX(List<Entity> entities) {
-
-        int size = GameConfig.TILE_SIZE;
-        int targetX = Math.round((float) x / size) * size;
-
-        int tolerance = Math.max(ALIGN_TOLERANCE, speed * 2);
-
-        if (Math.abs(targetX - x) <= tolerance
-                && !checkCollision(targetX, y, entities)) {
-
-            x = targetX;
-            return true;
-        }
-
-        return false;
-    }
-
-    private boolean alignY(List<Entity> entities) {
-
-        int size = GameConfig.TILE_SIZE;
-        int targetY = Math.round((float) y / size) * size;
-
-        int tolerance = Math.max(ALIGN_TOLERANCE, speed * 2);
-
-        if (Math.abs(targetY - y) <= tolerance
-                && !checkCollision(x, targetY, entities)) {
-
-            y = targetY;
-            return true;
-        }
-
-        return false;
-    }
-
-    // Nhận sát thương
     public boolean hurt() {
-
         long currentTime = System.nanoTime();
-
-        // Đang bất tử thì không nhận thêm sát thương
         if (isInvulnerable() || !isAlive()) {
             return false;
         }
 
         lives--;
-
         if (lives <= 0) {
             lives = 0;
             setAlive(false);
         } else {
             invincibleUntil = currentTime + INVINCIBLE_TIME;
         }
-
         return true;
     }
 
@@ -191,13 +179,17 @@ public class Bomber extends DynamicEntity {
         return lives;
     }
 
-    // Nhặt vật phẩm
-    public void collectItem(Item.ItemType type) {
+    public void increaseMaxBombs() {
+        maxBombs++;
+    }
 
-        switch (type) {
-            case BOMB_UP -> maxBombs++;
-            case FLAME_UP -> flameRange++;
-            case SPEED_UP -> speed++;
+    public void increaseFlameRange() {
+        flameRange++;
+    }
+
+    public void increaseSpeed() {
+        if (speed < MAX_SPEED) {
+            speed++;
         }
     }
 
@@ -223,39 +215,23 @@ public class Bomber extends DynamicEntity {
 
     @Override
     public void render(GraphicsContext gc) {
-
-        // Hiệu ứng nhấp nháy khi bất tử
         if (isInvulnerable()) {
-
             long elapsed = System.nanoTime();
-
             if ((elapsed / 150_000_000L) % 2 == 0) {
                 return;
             }
         }
 
         if (img != null) {
-                // Thu nhỏ hình nhân vật và căn giữa trong ô 32x32
-        double spriteWidth = 34;
-        double spriteHeight = 38;
+            double spriteWidth = 30;
+            double spriteHeight = 34;
+            double offsetX = (GameConfig.TILE_SIZE - spriteWidth) / 2.0;
+            double offsetY = (GameConfig.TILE_SIZE - spriteHeight) / 2.0 - 1;
 
-        double offsetX = (32 - spriteWidth) / 2;
-        double offsetY = (32 - spriteHeight) / 2;
-
-        gc.drawImage(
-            img,
-            x + offsetX,
-            y + offsetY,
-            spriteWidth,
-            spriteHeight
-        );
+            gc.drawImage(img, x + offsetX, y + offsetY, spriteWidth, spriteHeight);
         } else {
             gc.setFill(Color.BLACK);
-            gc.fillRect(
-                    x, y,
-                    GameConfig.TILE_SIZE,
-                    GameConfig.TILE_SIZE
-            );
+            gc.fillRect(x, y, GameConfig.TILE_SIZE, GameConfig.TILE_SIZE);
         }
     }
 }

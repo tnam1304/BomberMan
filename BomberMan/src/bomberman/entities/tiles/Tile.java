@@ -1,5 +1,6 @@
-package bomberman.entities;
+package bomberman.entities.tiles;
 
+import bomberman.entities.Entity;
 import javafx.scene.image.Image;
 
 public abstract class Tile extends Entity {

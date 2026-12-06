@@ -1,5 +1,5 @@
 
-package bomberman;
+package bomberman.managers;
 
 import javafx.scene.image.Image;
 import java.io.File;

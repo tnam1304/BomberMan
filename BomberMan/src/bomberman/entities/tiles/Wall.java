@@ -1,4 +1,4 @@
-package bomberman.entities;
+package bomberman.entities.tiles;
 
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.image.Image;

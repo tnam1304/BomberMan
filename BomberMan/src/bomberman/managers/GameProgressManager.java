@@ -1,4 +1,4 @@
-package bomberman;
+package bomberman.managers;
 
 import java.io.*;
 
